@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#1f2937" />
+  <link rel="manifest" href="./manifest.json" />
+  <title>大型・けん引ナビ 試作（PWA）</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; display: flex; flex-direction: column; height: 100vh; background: #111827; color: #f9fafb; }
+    header { padding: 10px 14px; background: #1f2937; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .badge { padding: 4px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+    .online { background: #065f46; color: #a7f3d0; }
+    .offline { background: #991b1b; color: #fecaca; }
+
+    /* 接近警告バナー */
+    #alertBanner {
+      display: none;
+      background: #dc2626;
+      color: #fff;
+      padding: 10px 14px;
+      font-weight: 700;
+      font-size: 14px;
+      text-align: center;
+      border-bottom: 2px solid #fca5a5;
+      animation: pulse 1s infinite alternate;
+    }
+    @keyframes pulse {
+      from { background: #b91c1c; }
+      to { background: #ef4444; }
+    }
+
+    .layout { display: grid; grid-template-columns: 320px 1fr; flex: 1; min-height: 0; }
+    .panel { padding: 12px; overflow-y: auto; background: #111827; border-right: 1px solid #374151; }
+    #map { width: 100%; height: 100%; }
+    .card { background: #1f2937; border-radius: 10px; padding: 10px; margin-bottom: 10px; }
+    .row { display: flex; gap: 6px; margin-top: 6px; }
+    button, input, select { width: 100%; padding: 8px; border-radius: 8px; border: 1px solid #4b5563; background: #0f172a; color: #fff; font-size: 14px; }
+    button { background: #2563eb; border: none; font-weight: 700; cursor: pointer; }
+    button.secondary { background: #374151; }
+    button.danger { background: #b91c1c; }
+    button.active { background: #059669; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    label { font-size: 12px; color: #9ca3af; display: block; margin-top: 6px; }
+    .pin-item { font-size: 12px; padding: 6px; border-bottom: 1px solid #374151; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    .sw-note { font-size: 11px; color: #9ca3af; }
+    .check-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 13px; color: #e5e7eb; }
+    .check-row input { width: auto; }
+    @media (max-width: 768px) {
+      .layout { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+      .panel { max-height: 48vh; border-right: none; border-bottom: 1px solid #374151; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <strong>大型・けん引ナビ（PWA試作）</strong>
+      <div id="swStatus" class="sw-note">SW確認中...</div>
+    </div>
+    <span id="netStatus" class="badge online">オンライン</span>
+  </header>
+
+  <div id="alertBanner"></div>
+
+  <div class="layout">
+    <aside class="panel">
+      <div class="card">
+        <label>接近アラート（GPS監視）</label>
+        <div class="grid2">
+          <div>
+            <label>警告半径 (m)</label>
+            <input id="alertRadius" type="number" step="10" min="20" value="150" />
+          </div>
+          <div style="display:flex; flex-direction:column; justify-content:end;">
+            <label class="check-row"><input id="alertSound" type="checkbox" checked /> 音で警告</label>
+          </div>
+        </div>
+        <div class="row">
+          <button id="watchBtn" type="button">GPS監視を開始</button>
+          <button id="testBeepBtn" type="button" class="secondary" style="width:auto; white-space:nowrap;">音テスト</button>
+        </div>
+        <div id="watchInfo" class="sw-note" style="margin-top:6px;">停止中（危険系ピンに近づくと通知）</div>
+      </div>
+
+      <div class="card">
+        <label>車両モード</label>
+        <div class="row">
+          <button id="modeTruck" type="button">大型単車</button>
+          <button id="modeTrailer" type="button" class="secondary">けん引</button>
+        </div>
+        <div class="grid2">
+          <div><label>車高 (m)</label><input id="height" type="number" step="0.1" value="3.8" /></div>
+          <div><label>車幅 (m)</label><input id="width" type="number" step="0.1" value="2.5" /></div>
+          <div><label>全長 (m)</label><input id="length" type="number" step="0.5" value="12.0" /></div>
+          <div><label>総重量 (t)</label><input id="weight" type="number" step="0.5" value="25.0" /></div>
+        </div>
+        <div class="row"><button id="saveSpec" type="button">車両設定を保存</button></div>
+      </div>
+
+      <div class="card">
+        <label>目的地（緯度,経度 または 地名）</label>
+        <input id="destInput" placeholder="例: 35.1709,136.8815 または 名古屋駅" />
+        <div class="row">
+          <button id="routeBtn" type="button">ルート案内</button>
+          <button id="gpsBtn" type="button" class="secondary">現在地</button>
+        </div>
+        <div id="routeInfo" style="font-size:12px; color:#93c5fd; margin-top:6px;"></div>
+      </div>
+
+      <div class="card">
+        <label>危険箇所ピン（地図タップで追加）</label>
+        <select id="pinType">
+          <option value="低いガード下">低いガード下</option>
+          <option value="折れない・内輪差注意">折れない・内輪差注意</option>
+          <option value="重量・幅員制限">重量・幅員制限</option>
+          <option value="待機・駐車OK">待機・駐車OK</option>
+        </select>
+        <input id="pinNote" placeholder="メモ（例: 実質3.6m、左折膨らむ）" style="margin-top:6px;" />
+        <div class="row">
+          <button id="exportPins" type="button" class="secondary">JSON書出</button>
+          <button id="importPinsBtn" type="button" class="secondary">JSON読込</button>
+          <input id="importFile" type="file" accept="application/json" style="display:none;" />
+        </div>
+        <div id="pinList" style="margin-top:8px;"></div>
+      </div>
+    </aside>
+    <main id="map"></main>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const STORAGE_KEY = 'truck_nav_proto_v1';
+    const SAFE_PIN_TYPES = new Set(['待機・駐車OK']);
+    const ALERT_COOLDOWN_MS = 30000;
+
+    const defaultState = {
+      mode: 'truck',
+      spec: { height: 3.8, width: 2.5, length: 12.0, weight: 25.0 },
+      pos: [35.1709, 136.8815],
+      pins: [],
+      alertRadius: 150,
+      alertSound: true
+    };
+    let state = Object.assign({}, defaultState, JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'));
+
+    const map = L.map('map').setView(state.pos, 13);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap'
+    }).addTo(map);
+
+    let posMarker = L.circleMarker(state.pos, { radius: 9, color: '#38bdf8', fillOpacity: 0.9 }).addTo(map);
+    let routeLine = null;
+    const pinMarkers = [];
+    const pinCircles = [];
+
+    let watchId = null;
+    let audioCtx = null;
+    const lastAlertAt = new Map();
+
+    function saveState() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }
+
+    function updateNetBadge() {
+      const el = document.getElementById('netStatus');
+      if (navigator.onLine) {
+        el.textContent = 'オンライン';
+        el.className = 'badge online';
+      } else {
+        el.textContent = '圏外（オフライン）';
+        el.className = 'badge offline';
+      }
+    }
+
+    function calcDistanceMeters(lat1, lng1, lat2, lng2) {
+      const R = 6371000;
+      const toRad = (d) => d * Math.PI / 180;
+      const dLat = toRad(lat2 - lat1);
+      const dLng = toRad(lng2 - lng1);
+      const a = Math.sin(dLat / 2) ** 2 +
+                Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+      return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    function playWarningBeep() {
+      if (!state.alertSound) return;
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const now = audioCtx.currentTime;
+        [0, 0.18, 0.36].forEach((offset) => {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = 'square';
+          osc.frequency.setValueAtTime(880, now + offset);
+          gain.gain.setValueAtTime(0.15, now + offset);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.12);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(now + offset);
+          osc.stop(now + offset + 0.13);
+        });
+      } catch (_) {}
+      if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+    }
+
+    function checkProximityAlerts(lat, lng) {
+      const radius = Number(state.alertRadius) || 150;
+      const banner = document.getElementById('alertBanner');
+      let nearest = null;
+
+      state.pins.forEach((p, idx) => {
+        if (SAFE_PIN_TYPES.has(p.type)) return;
+        const dist = calcDistanceMeters(lat, lng, p.lat, p.lng);
+        if (dist <= radius && (!nearest || dist < nearest.dist)) {
+          nearest = { pin: p, idx, dist };
+        }
+      });
+
+      if (!nearest) {
+        banner.style.display = 'none';
+        return;
+      }
+
+      const dText = Math.round(nearest.dist);
+      banner.textContent = `⚠ 接近注意 [${nearest.pin.type}] 約${dText}m先 ${nearest.pin.note ? '：' + nearest.pin.note : ''}`;
+      banner.style.display = 'block';
+
+      const key = `${nearest.pin.lat.toFixed(5)},${nearest.pin.lng.toFixed(5)}`;
+      const nowMs = Date.now();
+      const prevMs = lastAlertAt.get(key) || 0;
+      if (nowMs - prevMs >= ALERT_COOLDOWN_MS) {
+        lastAlertAt.set(key, nowMs);
+        playWarningBeep();
+      }
+    }
+
+    function applySpecUI() {
+      document.getElementById('modeTruck').className = state.mode === 'truck' ? '' : 'secondary';
+      document.getElementById('modeTrailer').className = state.mode === 'trailer' ? '' : 'secondary';
+      document.getElementById('height').value = state.spec.height;
+      document.getElementById('width').value = state.spec.width;
+      document.getElementById('length').value = state.spec.length;
+      document.getElementById('weight').value = state.spec.weight;
+      document.getElementById('alertRadius').value = state.alertRadius;
+      document.getElementById('alertSound').checked = Boolean(state.alertSound);
+    }
+
+    function renderPins() {
+      pinMarkers.forEach(m => map.removeLayer(m));
+      pinCircles.forEach(c => map.removeLayer(c));
+      pinMarkers.length = 0;
+      pinCircles.length = 0;
+      const list = document.getElementById('pinList');
+      list.innerHTML = '';
+
+      const radius = Number(state.alertRadius) || 150;
+
+      state.pins.forEach((p, idx) => {
+        const marker = L.marker([p.lat, p.lng]).addTo(map).bindPopup(`<b>${p.type}</b><br>${p.note || ''}`);
+        pinMarkers.push(marker);
+
+        if (!SAFE_PIN_TYPES.has(p.type)) {
+          const circle = L.circle([p.lat, p.lng], {
+            radius,
+            color: '#ef4444',
+            fillColor: '#ef4444',
+            fillOpacity: 0.12,
+            weight: 1
+          }).addTo(map);
+          pinCircles.push(circle);
+        }
+
+        const div = document.createElement('div');
+        div.className = 'pin-item';
+        const coord = `${p.lat.toFixed(4)},${p.lng.toFixed(4)}`;
+        div.innerHTML = `<span><b>${p.type}</b>: ${p.note || 'メモなし'} <span style="color:#9ca3af;">(${coord})</span></span>`;
+        const btns = document.createElement('div');
+        btns.style.display = 'flex';
+        btns.style.gap = '4px';
+
+        const jump = document.createElement('button');
+        jump.textContent = '表示';
+        jump.className = 'secondary';
+        jump.style.width = 'auto';
+        jump.style.padding = '3px 6px';
+        jump.onclick = () => { map.setView([p.lat, p.lng], 16); marker.openPopup(); };
+
+        const del = document.createElement('button');
+        del.textContent = '削除';
+        del.className = 'danger';
+        del.style.width = 'auto';
+        del.style.padding = '3px 6px';
+        del.onclick = () => { state.pins.splice(idx, 1); saveState(); renderPins(); };
+
+        btns.append(jump, del);
+        div.appendChild(btns);
+        list.appendChild(div);
+      });
+    }
+
+    function toggleWatch() {
+      const btn = document.getElementById('watchBtn');
+      const info = document.getElementById('watchInfo');
+
+      if (watchId !== null) {
+        navigator.geolocation.clearWatch(watchId);
+        watchId = null;
+        btn.textContent = 'GPS監視を開始';
+        btn.className = '';
+        info.textContent = '停止中';
+        document.getElementById('alertBanner').style.display = 'none';
+        return;
+      }
+
+      if (!navigator.geolocation) {
+        info.textContent = 'この端末はGPS監視に非対応です';
+        return;
+      }
+
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+      } catch (_) {}
+
+      btn.textContent = 'GPS監視を停止';
+      btn.className = 'active';
+      info.textContent = '監視中（危険系ピンへの接近をチェック中）';
+
+      watchId = navigator.geolocation.watchPosition(
+        (res) => {
+          const lat = res.coords.latitude;
+          const lng = res.coords.longitude;
+          state.pos = [lat, lng];
+          posMarker.setLatLng(state.pos);
+          map.panTo(state.pos, { animate: true });
+          saveState();
+          checkProximityAlerts(lat, lng);
+        },
+        () => {
+          info.textContent = 'GPS取得に失敗しました（位置情報許可を確認）';
+        },
+        { enableHighAccuracy: true, maximumAge: 2000, timeout: 10000 }
+      );
+    }
+
+    function setMode(mode) {
+      state.mode = mode;
+      if (mode === 'trailer' && state.spec.length < 16) state.spec.length = 16.5;
+      if (mode === 'truck' && state.spec.length > 13) state.spec.length = 12.0;
+      saveState();
+      applySpecUI();
+    }
+
+    document.getElementById('watchBtn').onclick = toggleWatch;
+    document.getElementById('testBeepBtn').onclick = playWarningBeep;
+    document.getElementById('alertRadius').onchange = (e) => {
+      state.alertRadius = Math.max(20, parseInt(e.target.value, 10) || 150);
+      e.target.value = state.alertRadius;
+      saveState();
+      renderPins();
+      checkProximityAlerts(state.pos[0], state.pos[1]);
+    };
+    document.getElementById('alertSound').onchange = (e) => {
+      state.alertSound = e.target.checked;
+      saveState();
+    };
+
+    document.getElementById('modeTruck').onclick = () => setMode('truck');
+    document.getElementById('modeTrailer').onclick = () => setMode('trailer');
+    document.getElementById('saveSpec').onclick = () => {
+      state.spec = {
+        height: parseFloat(document.getElementById('height').value) || 3.8,
+        width: parseFloat(document.getElementById('width').value) || 2.5,
+        length: parseFloat(document.getElementById('length').value) || 12.0,
+        weight: parseFloat(document.getElementById('weight').value) || 25.0
+      };
+      saveState();
+      alert('車両設定を保存しました');
+    };
+
+    map.on('click', (e) => {
+      const type = document.getElementById('pinType').value;
+      const note = document.getElementById('pinNote').value.trim();
+      state.pins.push({ lat: e.latlng.lat, lng: e.latlng.lng, type, note });
+      saveState();
+      renderPins();
+    });
+
+    document.getElementById('exportPins').onclick = () => {
+      const blob = new Blob([JSON.stringify(state.pins, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'truck-nav-pins.json';
+      a.click();
+      URL.revokeObjectURL(a.href);
+    };
+
+    const fileInput = document.getElementById('importFile');
+    document.getElementById('importPinsBtn').onclick = () => fileInput.click();
+    fileInput.onchange = async () => {
+      const file = fileInput.files && fileInput.files[0];
+      if (!file) return;
+      try {
+        const parsed = JSON.parse(await file.text());
+        if (!Array.isArray(parsed)) throw new Error('invalid');
+        state.pins = parsed.filter(p => typeof p.lat === 'number' && typeof p.lng === 'number');
+        saveState();
+        renderPins();
+        alert('ピンを読み込みました');
+      } catch (_) {
+        alert('JSON形式が正しくありません');
+      }
+      fileInput.value = '';
+    };
+
+    function locateNow() {
+      if (!navigator.geolocation) return;
+      navigator.geolocation.getCurrentPosition(
+        (res) => {
+          state.pos = [res.coords.latitude, res.coords.longitude];
+          posMarker.setLatLng(state.pos);
+          map.setView(state.pos, 15);
+          saveState();
+          checkProximityAlerts(state.pos[0], state.pos[1]);
+        },
+        () => { document.getElementById('routeInfo').textContent = 'GPS取得不可（保存済み位置を表示中）'; },
+        { enableHighAccuracy: true }
+      );
+    }
+
+    async function parseDest(raw) {
+      const parts = raw.split(',').map(s => parseFloat(s.trim()));
+      if (parts.length === 2 && !Number.isNaN(parts[0]) && !Number.isNaN(parts[1])) {
+        return parts;
+      }
+      if (!navigator.onLine) return null;
+      const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(raw)}`;
+      const res = await fetch(url);
+      const data = await res.json();
+      if (!data.length) return null;
+      return [parseFloat(data[0].lat), parseFloat(data[0].lon)];
+    }
+
+    document.getElementById('routeBtn').onclick = async () => {
+      const raw = document.getElementById('destInput').value.trim();
+      const info = document.getElementById('routeInfo');
+      if (!raw) return;
+
+      const dest = await parseDest(raw);
+      if (!dest) {
+        info.textContent = navigator.onLine
+          ? '目的地が見つかりませんでした。「緯度,経度」でも指定できます。'
+          : '圏外のため地名検索不可。緯度,経度で指定するか、ピン一覧をご利用ください。';
+        return;
+      }
+
+      if (!navigator.onLine) {
+        if (routeLine) map.removeLayer(routeLine);
+        routeLine = L.polyline([state.pos, dest], { color: '#f59e0b', dashArray: '8 8' }).addTo(map);
+        info.textContent = '圏外モード：直線方位を表示中';
+        return;
+      }
+
+      const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${state.pos[1]},${state.pos[0]};${dest[1]},${dest[0]}?overview=full&geometries=geojson`;
+      const res = await fetch(osrmUrl);
+      const json = await res.json();
+      if (!json.routes || !json.routes.length) return;
+
+      const coords = json.routes[0].geometry.coordinates.map(([lng, lat]) => [lat, lng]);
+      if (routeLine) map.removeLayer(routeLine);
+      routeLine = L.polyline(coords, { color: '#22c55e', weight: 5 }).addTo(map);
+      map.fitBounds(routeLine.getBounds(), { padding: [30, 30] });
+
+      const km = (json.routes[0].distance / 1000).toFixed(1);
+      const min = Math.round(json.routes[0].duration / 60);
+      info.textContent = `参考ルート（乗用車基準）: 約${km}km / 約${min}分 ※大型・けん引規制は未反映`;
+    };
+
+    document.getElementById('gpsBtn').onclick = locateNow;
+    window.addEventListener('online', updateNetBadge);
+    window.addEventListener('offline', updateNetBadge);
+
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', async () => {
+        try {
+          await navigator.serviceWorker.register('./sw.js');
+          document.getElementById('swStatus').textContent = 'SW有効（オフライン対応）';
+        } catch (_) {
+          document.getElementById('swStatus').textContent = 'SW未登録（HTTP/HTTPS配信が必要）';
+        }
+      });
+    }
+
+    updateNetBadge();
+    applySpecUI();
+    renderPins();
+  </script>
+</body>
+</html>
